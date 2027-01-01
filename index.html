@@ -58,7 +58,7 @@ body{padding-bottom:80px}header select{margin-left:auto;font-weight:700}
 <label>Swing <input type="range" id="swing" max="0.4" step="0.02" value="0.12"></label>
 <label>Loop <input type="number" id="bars" value="2" min="1"> bars</label>
 <label><input type="checkbox" id="quant" checked> Snap to grid</label>
-<button id="live">Live play</button><span id="pos"></span></div>
+<button id="loadsong">Load song</button><button id="reset">Reset deck</button><button id="live">Live play</button><span id="pos"></span></div>
 <div class="row">Preset beats <span id="presets"></span></div>
 <div class="row"><label>Volume <input type="range" id="vol" max="1" step="0.01" value="0.8"></label>
 <label>Filter <input type="range" id="filt" min="200" max="16000" value="16000"></label>
@@ -86,7 +86,7 @@ body{padding-bottom:80px}header select{margin-left:auto;font-weight:700}
 </section>
 <section><h2>Save and export</h2>
 <div class="row"><label>Times through <input type="number" id="loops" value="1" min="1"></label><button id="export">Export MP4</button>
-<button id="save">Save project</button><label>Open project or add MP4/audio as a layer <input type="file" id="open" accept=".json,.mp4,.m4a,.mp3,.wav"></label></div>
+<button id="save">Save song</button><label>Open project or add MP4/audio as a layer <input type="file" id="open" accept=".json,.mp4,.m4a,.mp3,.wav"></label></div>
 </section>
 <script src="https://cdnjs.cloudflare.com/ajax/libs/peerjs/1.5.4/peerjs.min.js"></script>
 <script src="https://cdnjs.cloudflare.com/ajax/libs/qrcodejs/1.0.0/qrcode.min.js"></script>
@@ -371,7 +371,9 @@ function playLive(l){
  dispatchEvent(new KeyboardEvent('keydown',{key:'Escape'}));$('keys').scrollIntoView({block:'center'});
 }
 $('add').onclick=()=>armed=newLayer({type:'notes',name:'New layer',inst:$('inst').value,notes:[]});
-$('addfile').onclick=()=>$('open').click();
+$('addfile').onclick=()=>{$('open').accept='.mp4,.m4a,.mp3,.wav';$('open').click()};
+$('loadsong').onclick=()=>{$('open').accept='.json';$('open').click()};
+$('reset').onclick=()=>{if(confirm('Reset the deck? Anything you have not saved will be lost.'))location.reload()};
 $('song').onchange=$('bpm').onchange=()=>draw();
 (function head(){const p=$('ph');if(p)p.style.left=playing?`calc(130px + (100% - 130px) * ${Math.max(0,pos())%S()/S()})`:'130px';const t=$('tl');if(playing&&p){const x=p.offsetLeft;if(x>t.scrollLeft+t.clientWidth-20||x<t.scrollLeft)t.scrollLeft=x-150}requestAnimationFrame(head)})();
 const prog=(cs,hits)=>cs.flatMap((c,i)=>hits.map(x=>[i*8+x,...c]));
@@ -487,7 +489,7 @@ $('export').onclick=()=>{
  $('export').textContent='Recording '+Math.ceil(secs)+' s';r.start();start();setTimeout(()=>{stop();setTimeout(()=>r.stop(),800)},secs*1000);
 };
 $('save').onclick=()=>{
- const p={bpm:$('bpm').value,bars:$('bars').value,swing:$('swing').value,song:$('song').value,drumVol,voices:Object.fromEntries(Object.entries(voices).map(([k,{id,from,to}])=>[k,{id,from,to}])),drumClips,drums,sample,files,layers:layers.map(({cache,node,gain,...l})=>l)};
+ const p={bpm:$('bpm').value,bars:$('bars').value,swing:$('swing').value,song:$('song').value,ui:Object.fromEntries(['style','vol','filt','rev','pump'].map(k=>[k,$(k).value])),drumVol,voices:Object.fromEntries(Object.entries(voices).map(([k,{id,from,to}])=>[k,{id,from,to}])),drumClips,drums,sample,files,layers:layers.map(({cache,node,gain,...l})=>l)};
  saveFile(new Blob([JSON.stringify(p)],{type:'application/json'}),'my-track.json');
 };
 $('open').onchange=async e=>{
@@ -496,7 +498,8 @@ $('open').onchange=async e=>{
   if(f.name.endsWith('.json')){
    const p=JSON.parse(await f.text());for(const id in p.files)await load(id,p.files[id]);
    ['bpm','bars','swing'].forEach(k=>$(k).value=p[k]);({drums,layers,sample}=p);$('song').value=p.song||8;drumClips=p.drumClips||[{at:0,len:S()}];layers.forEach(l=>{l.len??=16*p.bars;l.clips??=[{at:0,len:S()}]});
-   if(sample)applySample();voices=p.voices||{};drumVol=p.drumVol??1;Object.keys(voices).forEach(addVoice);
+   if(sample)applySample();for(const k in p.ui||{})$(k).value=p.ui[k];mix();if(p.ui)[...$('presets').children].forEach(b=>b.hidden=b.dataset.s!=p.ui.style);
+   armed=sel=null;voices=p.voices||{};drumVol=p.drumVol??1;Object.keys(voices).forEach(addVoice);
    drawDrums();draw();
   }else{const id='file'+Date.now();await load(id,await dataURL(f));const len=Math.ceil(buffers[id].duration/step()/16)*16;grow(len);newLayer({type:'audio',id,name:f.name,from:0,to:buffers[id].duration,sync:false,len,clips:[{at:0,len}]})}
  }catch(err){$('msg').textContent='Could not open that file.';alert('Could not open that file.')}
