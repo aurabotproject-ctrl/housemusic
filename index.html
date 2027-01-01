@@ -82,7 +82,7 @@ body{padding-bottom:80px}header select{margin-left:auto;font-weight:700}
 <div class="row"><input id="yurl" placeholder="YouTube link" size="38" type="text"><label>From <input id="y0" type="text" size="5" value="0:00"></label><label>To <input id="y1" type="text" size="5" value="0:30"></label><button id="yget">Add as track</button><span id="ymsg">Up to 60 seconds. Use audio you have the right to use.</span></div>
 </section>
 <section><h2>Record a sound</h2>
-<div class="row"><button data-mic="sample">Make an instrument</button><button data-mic="notes">Hum into notes</button><button data-mic="audio">Record audio loop</button><span id="msg">Use headphones to stop the beat bleeding into the mic.</span></div>
+<div class="row"><button data-mic="sample">Make an instrument</button><button id="edit">Trim instrument sound</button><button data-mic="notes">Hum into notes</button><button data-mic="audio">Record audio loop</button><span id="msg">Use headphones to stop the beat bleeding into the mic.</span></div>
 </section>
 <section><h2>Save and export</h2>
 <div class="row"><label>Times through <input type="number" id="loops" value="1" min="1"></label><button id="export">Export MP4</button>
@@ -133,7 +133,7 @@ function note(name,n,t,dur,vol=1){
  const g=ctx.createGain(),src=[];let peak=vol,a=.005,d=1,s=1;
  if(name=='My sample'){
   if(!sample)return()=>{};
-  const o=ctx.createBufferSource();o.buffer=buffers[sample.id];o.playbackRate.value=2**((n-sample.root)/12);o.connect(g);src.push(o);
+  const o=ctx.createBufferSource();o.buffer=buffers.inst;o.playbackRate.value=2**((n-sample.root)/12);o.connect(g);src.push(o);
  }else{
   const I=INST[name],f=ctx.createBiquadFilter();f.frequency.value=I.f;f.connect(g);({a,d,s}=I);
   for(const [type,r,v] of I.w){const o=ctx.createOscillator(),og=ctx.createGain();o.type=type;o.frequency.value=hz(n)*r;og.gain.value=v;o.connect(og);og.connect(f);src.push(o)}
@@ -344,6 +344,33 @@ $('live').onclick=()=>{
  if(!remote)el('p',o,HELP);else{if(window.QRCode)new QRCode(el('div',o),remote);el('p',o,'Scan with your phone on the same Wi-Fi, then press Play once on the Mac. '+remote)}
  el('button',o,'Close').onclick=()=>o.remove();
 };
+// sample.from and sample.to are positions in the untouched recording
+function applySample(){
+ const b=buffers[sample.id],x=b.getChannelData(0).slice(sample.from,sample.to??b.length),fade=Math.min(200,x.length>>1);
+ for(let i=0;i<fade;i++){x[i]*=i/fade;x[x.length-1-i]*=i/fade}
+ const c=ctx.createBuffer(1,x.length,b.sampleRate);c.copyToChannel(x,0);buffers.inst=c;
+ const p=pitches(c).filter(n=>n!=null).sort((m,n)=>m-n);sample.root=p[p.length>>1]??60;
+}
+function trimmer(){
+ $('qr')?.remove();const b=buffers[sample.id],x=b.getChannelData(0),n=x.length,min=b.sampleRate/20;let from=sample.from,to=sample.to??n,which,pre;
+ const o=el('div',document.body);o.id='qr';el('h2',o,'Trim your sound');el('p',o,'Drag the red handle to cut the front and the blue handle to cut the end.');
+ const cv=el('canvas',o);cv.width=1000;cv.height=200;cv.style.cssText='width:100%;max-width:900px;touch-action:none;cursor:ew-resize';
+ const g=cv.getContext('2d'),info=el('p',o);
+ const paintIt=()=>{g.clearRect(0,0,1000,200);
+  for(let p=0;p<1000;p++){let m=0;for(let i=p*n/1000|0;i<(p+1)*n/1000;i+=8)m=Math.max(m,Math.abs(x[i]));const at=p*n/1000;g.fillStyle=at>=from&&at<=to?'#00b5a0':'#d5d9e8';g.fillRect(p,100-m*95,1,Math.max(1,m*190))}
+  for(const[v,c]of[[from,'#ff5c70'],[to,'#4353ff']]){g.fillStyle=c;const px=v/n*992;g.fillRect(px,0,8,200);g.fillRect(px-6,0,20,24)}
+  info.textContent=((to-from)/b.sampleRate).toFixed(2)+' seconds selected'};
+ const move=e=>{const r=cv.getBoundingClientRect(),v=Math.round(Math.max(0,Math.min(1,(e.clientX-r.left)/r.width))*n);
+  if(which=='from')from=Math.max(0,Math.min(v,to-min));else to=Math.min(n,Math.max(v,from+min));paintIt()};
+ cv.onpointerdown=e=>{cv.setPointerCapture(e.pointerId);const r=cv.getBoundingClientRect(),v=(e.clientX-r.left)/r.width*n;which=Math.abs(v-from)<Math.abs(v-to)?'from':'to';cv.onpointermove=move;move(e)};
+ cv.onpointerup=()=>cv.onpointermove=null;
+ const row=el('div',o);row.className='row';
+ el('button',row,'Play selection').onclick=()=>{try{pre?.stop()}catch(e){}pre=ctx.createBufferSource();pre.buffer=b;pre.connect(master);pre.start(0,from/b.sampleRate,(to-from)/b.sampleRate)};
+ el('button',row,'Use this sound').onclick=()=>{Object.assign(sample,{from:Math.round(from),to:Math.round(to)});applySample();$('inst').value='My sample';o.remove()};
+ el('button',row,'Cancel').onclick=()=>o.remove();
+ paintIt();
+}
+$('edit').onclick=()=>{if(!sample)return $('msg').textContent='Make an instrument first.';init();trimmer()};
 $('add').onclick=()=>armed=newLayer({type:'notes',name:'New layer',inst:$('inst').value,notes:[]});
 $('addfile').onclick=()=>$('open').click();
 $('song').onchange=$('bpm').onchange=()=>draw();
@@ -439,9 +466,8 @@ document.querySelectorAll('[data-mic]').forEach(btn=>btn.onclick=async()=>{
    const b=buffers[id],sr=b.sampleRate;
    if(mode=='audio'){newLayer({type:'audio',id,name:'Mic loop',len:Math.ceil(b.duration/step()/16)*16,from:0,to:b.duration,sync:true});$('msg').textContent='Added to layers.';return}
    if(mode=='sample'){
-    const x=b.getChannelData(0),from=Math.max(0,x.findIndex(v=>Math.abs(v)>.03)),cut=ctx.createBuffer(1,x.length-from,sr);
-    cut.copyToChannel(x.slice(from),0);buffers[id]=cut;
-    const p=pitches(cut).filter(n=>n!=null).sort((a,c)=>a-c);sample={id,root:p[p.length>>1]??60,from};
+    const x=b.getChannelData(0);let a=0,z=x.length-1;while(a<z&&Math.abs(x[a])<.03)a++;while(z>a&&Math.abs(x[z])<.03)z--;
+    sample={id,from:a,to:Math.min(x.length,z+sr/10|0)};applySample();trimmer();
     $('inst').value='My sample';$('msg').textContent='Your sound is on the keyboard now.';return}
    const p=pitches(b),k=1024/sr/step(),notes=[];
    for(let i=0,j;i<p.length;i=j){for(j=i+1;p[j]===p[i];j++);if(p[i]!=null&&j-i>2&&i*k<L())notes.push({s:Math.round(i*k)%L(),n:p[i],d:Math.max(1,Math.round((j-i)*k))})}
@@ -471,7 +497,7 @@ $('open').onchange=async e=>{
   if(f.name.endsWith('.json')){
    const p=JSON.parse(await f.text());for(const id in p.files)await load(id,p.files[id]);
    ['bpm','bars','swing'].forEach(k=>$(k).value=p[k]);({drums,layers,sample}=p);$('song').value=p.song||8;drumClips=p.drumClips||[{at:0,len:S()}];layers.forEach(l=>{l.len??=16*p.bars;l.clips??=[{at:0,len:S()}]});
-   if(sample){const b=buffers[sample.id],x=b.getChannelData(0),cut=ctx.createBuffer(1,x.length-sample.from,b.sampleRate);cut.copyToChannel(x.slice(sample.from),0);buffers[sample.id]=cut}
+   if(sample)applySample();
    drawDrums();draw();
   }else{const id='file'+Date.now();await load(id,await dataURL(f));const len=Math.ceil(buffers[id].duration/step()/16)*16;grow(len);newLayer({type:'audio',id,name:f.name,from:0,to:buffers[id].duration,sync:false,len,clips:[{at:0,len}]})}
  }catch(err){$('msg').textContent='Could not open that file.';alert('Could not open that file.')}
