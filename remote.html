@@ -20,12 +20,13 @@ button{font:inherit;font-weight:700;color:inherit;border:0;border-radius:10px;ba
 #keys{flex:1;display:flex;min-height:0}.k{flex:1;background:#fff;border:1px solid #b9bed3;border-radius:0 0 10px 10px;touch-action:none}
 .k.b{flex:0 0 6%;height:58%;margin:0 -3%;z-index:1;background:#181b33}.k.down{background:#00b5a0}
 button.lit{background:#ff5c70;color:#fff}canvas{width:100%;height:50%;touch-action:none}
+.k.home{background:#ffb020}.k.cur{background:#9b5cff}
 </style></head><body>
 <div id="turn">↻ Turn your phone sideways to use the mixer.</div>
-<header><div><b>Studio Mixer v3</b><div id="msg">Connecting…</div></div><button id="p">Play</button>
+<header><div><b>Studio Mixer v4</b><div id="msg">Connecting…</div></div><button id="p">Play</button>
 <label>Master<input id="vol" type="range" max="1" step="0.01"></label><label>Filter<input id="filt" type="range" min="200" max="16000"></label><button id="toKeys">Keyboard</button><button id="full">Full screen</button></header>
 <div id="l"></div>
-<div id="kb" hidden><div class="bar"><button id="back">← Tracks</button><select id="inst" aria-label="Instrument"></select><button id="od">Octave −</button><button id="ou">Octave +</button><button id="sus">Sustain</button><button id="rec">Record keys</button><button id="kplay">Play / Stop</button><button id="mic">Make instrument</button></div><div id="keys"></div></div>
+<div id="kb" hidden><div class="bar"><button id="back">← Tracks</button><select id="inst" aria-label="Instrument"></select><button id="od">Octave −</button><button id="ou">Octave +</button><button id="sus">Sustain</button><button id="rec">Record keys</button><button id="kplay">Play / Stop</button><button id="keyctl">Key control: off</button><button id="mic">Make instrument</button></div><div id="keys"></div></div>
 <div id="trim" hidden><b>Trim your sound: red is the start, blue is the end</b><canvas id="cv" width="1000" height="200"></canvas><div class="bar"><button id="hear">Play selection</button><button id="use">Use this sound</button><button id="cancel">Cancel</button></div></div>
 <script src="https://cdnjs.cloudflare.com/ajax/libs/peerjs/1.5.4/peerjs.min.js"></script>
 <script>
@@ -39,7 +40,8 @@ function build(tracks){l.innerHTML='';strips=tracks.map((t,i)=>{const s=make('se
 peer.on('open',()=>{conn=peer.connect(location.hash.slice(1));
  conn.on('open',()=>msg.textContent='● Connected');
  conn.on('close',()=>msg.textContent='Disconnected. Reload.');
- conn.on('data',d=>{sus.classList.toggle('lit',d.sus);rec.classList.toggle('lit',d.rec);
+ conn.on('data',d=>{home=d.home;cur=d.key;mark();
+  sus.classList.toggle('lit',d.sus);rec.classList.toggle('lit',d.rec);
   if(inst.options.length!=d.insts.length){inst.innerHTML='';d.insts.forEach(n=>make('option',inst,n))}if(document.activeElement!=inst)inst.value=d.inst;
 p.className=d.playing?'on':'';p.textContent=d.playing?'Stop':'Play';set(vol,d.master);set(filt,d.filt);
   const names=JSON.stringify(d.tracks.map(t=>t.name));if(names!=last){last=names;build(d.tracks)}
@@ -48,10 +50,13 @@ p.className=d.playing?'on':'';p.textContent=d.playing?'Stop':'Play';set(vol,d.ma
 peer.on('error',()=>msg.textContent='Could not connect. Scan again.');
 p.onclick=()=>send({a:'play'});for(const e of [vol,filt])e.oninput=()=>{touch(e);send({a:e.id,v:e.value})};
 // keyboard
-let oct=4;
+let oct=4,keyMode=false,home=9,cur=9;
+function mark(){keyctl.textContent='Key control: '+(keyMode?'on':'off');keyctl.classList.toggle('lit',keyMode);
+ [...keys.children].forEach((k,i)=>{k.classList.toggle('home',keyMode&&i%12==home);k.classList.toggle('cur',keyMode&&i%12==cur)})}
+keyctl.onclick=()=>{allUp();keyMode=!keyMode;mark()};
 function keys_(){keys.innerHTML='';for(let i=0;i<17;i++){const k=make('div',keys),n=12*(oct+1)+i;k.className='k'+([1,3,6,8,10].includes(i%12)?' b':'');
  const up=()=>{if(k.classList.contains('down')){k.classList.remove('down');send({a:'off',n})}};
- k.onpointerdown=e=>{e.preventDefault();k.classList.add('down');send({a:'on',n})};k.onpointerup=k.onpointercancel=k.onlostpointercapture=up}}
+ k.onpointerdown=e=>{e.preventDefault();if(keyMode)return send({a:'key',n});k.classList.add('down');send({a:'on',n})};k.onpointerup=k.onpointercancel=k.onlostpointercapture=up}mark()}
 const allUp=()=>keys.querySelectorAll('.down').forEach(k=>k.onpointerup());
 toKeys.onclick=()=>{kb.hidden=false;keys_()};back.onclick=()=>{allUp();kb.hidden=true};
 od.onclick=()=>{allUp();oct=Math.max(1,oct-1);keys_()};ou.onclick=()=>{allUp();oct=Math.min(6,oct+1);keys_()};
