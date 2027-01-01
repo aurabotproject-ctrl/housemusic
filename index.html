@@ -270,6 +270,8 @@ function menu(e,l,c,lane){
  if(!dr)it('Play and record this instrument',()=>playLive(l));
  fxControls(m,dr?drumFx:l,dr?1:0);
  if(!dr){it(`Whole track: key up (now ${l.pitch>0?'+':''}${l.pitch})`,()=>l.pitch=Math.min(24,l.pitch+1));it('Whole track: key down',()=>l.pitch=Math.max(-24,l.pitch-1))}
+ if(!dr)it('Rename…',()=>{const name=prompt('New name for this track',l.name)?.trim();
+  if(name){l.role??=/bass/i.test(l.name)?'bass':'chords';l.name=name}});
  if(dr)return it(drumMute?'Unmute drums':'Mute drums',()=>drumMute=!drumMute);
  it(l.mute?'Unmute layer':'Mute layer',()=>toggle(l,'mute'));it(l.solo?'Unsolo':'Solo',()=>toggle(l,'solo'));
  it('Copy as new layer',()=>layers.push(sel={...l,name:l.name+' copy',cache:null,node:null,notes:l.notes?.map(n=>({...n})),clips:l.clips.map(k=>({...k}))}));
@@ -354,7 +356,7 @@ addEventListener('pointerdown',e=>{if(!$('menu')?.contains(e.target))$('menu')?.
 let remote='',peer,conns=[];
 // song key: home is the first note of the bassline
 const NOTE=['C','C#','D','D#','E','F','F#','G','G#','A','A#','B'];
-function homeKey(){const l=layers.find(l=>l.notes?.length&&/bass/i.test(l.name))||layers.find(l=>l.notes?.length);
+function homeKey(){const l=layers.find(l=>l.notes?.length&&(l.role?l.role=='bass':/bass/i.test(l.name)))||layers.find(l=>l.notes?.length);
  return l?l.notes.reduce((a,b)=>b.s<a.s?b:a).n%12:9}
 function setShift(v){keyShift=v;$('keyinfo').textContent=v?'Song key: '+NOTE[(homeKey()+v+12)%12]:''}
 function command(c){
@@ -491,7 +493,7 @@ const beatCache={};
 function beat(name){return beatCache[name]??=(()=>{const [,rows,ch,bass,inst]=P[name];return{
  drums:NAMES.map((n,r)=>Array.from({length:16},(v,i)=>+(rows[r]?.[i]=='x'))),
  bass:bass.map(([s,n])=>({s,n,d:2})),chords:ch.flatMap(([s,...ns])=>ns.map(n=>({s,n,d:inst=='Warm pad'?14:3})))}})()}
-const pattern=(l,c)=>c.beat&&P[c.beat]?{notes:beat(c.beat)[/bass/i.test(l.name)?'bass':'chords'],len:32}:l;
+const pattern=(l,c)=>c.beat&&P[c.beat]?{notes:beat(c.beat)[l.role??(/bass/i.test(l.name)?'bass':'chords')],len:32}:l;
 const gridFor=c=>c.beat&&P[c.beat]?beat(c.beat).drums:drums;
 function carve(a,at,len,name){
  const end=at+len;
