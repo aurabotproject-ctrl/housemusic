@@ -14,11 +14,19 @@ button{font:inherit;font-weight:700;color:inherit;border:0;border-radius:10px;ba
 .m.on{background:#ff5c70;color:#fff}.o.on{background:#ffb020}
 #turn{display:none}
 @media(orientation:portrait){#turn{display:flex;position:fixed;inset:0;z-index:5;background:#181b33;color:#fff;align-items:center;justify-content:center;text-align:center;font-size:22px;padding:30px}}
+#kb,#trim{position:fixed;inset:0;background:#eef0f7;display:flex;flex-direction:column;gap:8px;padding:8px max(10px,env(safe-area-inset-right)) 8px max(10px,env(safe-area-inset-left));z-index:2}
+#kb[hidden],#trim[hidden]{display:none}#trim{z-index:3;justify-content:center;align-items:center}
+.bar{display:flex;gap:6px;flex-wrap:wrap}select{font:inherit;border:0;border-radius:10px;padding:6px}
+#keys{flex:1;display:flex;min-height:0}.k{flex:1;background:#fff;border:1px solid #b9bed3;border-radius:0 0 10px 10px;touch-action:none}
+.k.b{flex:0 0 6%;height:58%;margin:0 -3%;z-index:1;background:#181b33}.k.down{background:#00b5a0}
+button.lit{background:#ff5c70;color:#fff}canvas{width:100%;height:50%;touch-action:none}
 </style></head><body>
 <div id="turn">↻ Turn your phone sideways to use the mixer.</div>
-<header><div><b>Studio Mixer v2</b><div id="msg">Connecting…</div></div><button id="p">Play</button>
-<label>Master<input id="vol" type="range" max="1" step="0.01"></label><label>Filter<input id="filt" type="range" min="200" max="16000"></label><button id="full">Full screen</button></header>
+<header><div><b>Studio Mixer v3</b><div id="msg">Connecting…</div></div><button id="p">Play</button>
+<label>Master<input id="vol" type="range" max="1" step="0.01"></label><label>Filter<input id="filt" type="range" min="200" max="16000"></label><button id="toKeys">Keyboard</button><button id="full">Full screen</button></header>
 <div id="l"></div>
+<div id="kb" hidden><div class="bar"><button id="back">← Tracks</button><select id="inst" aria-label="Instrument"></select><button id="od">Octave −</button><button id="ou">Octave +</button><button id="sus">Sustain</button><button id="rec">Record keys</button><button id="kplay">Play / Stop</button><button id="mic">Make instrument</button></div><div id="keys"></div></div>
+<div id="trim" hidden><b>Trim your sound: red is the start, blue is the end</b><canvas id="cv" width="1000" height="200"></canvas><div class="bar"><button id="hear">Play selection</button><button id="use">Use this sound</button><button id="cancel">Cancel</button></div></div>
 <script src="https://cdnjs.cloudflare.com/ajax/libs/peerjs/1.5.4/peerjs.min.js"></script>
 <script>
 const COL=['#ff5c70','#4353ff','#00b5a0','#9b5cff','#ff8a3d','#d6409f'],make=(t,par,txt='')=>{const e=par.appendChild(document.createElement(t));e.textContent=txt;return e};
@@ -31,12 +39,53 @@ function build(tracks){l.innerHTML='';strips=tracks.map((t,i)=>{const s=make('se
 peer.on('open',()=>{conn=peer.connect(location.hash.slice(1));
  conn.on('open',()=>msg.textContent='● Connected');
  conn.on('close',()=>msg.textContent='Disconnected. Reload.');
- conn.on('data',d=>{p.className=d.playing?'on':'';p.textContent=d.playing?'Stop':'Play';set(vol,d.master);set(filt,d.filt);
+ conn.on('data',d=>{sus.classList.toggle('lit',d.sus);rec.classList.toggle('lit',d.rec);
+  if(inst.options.length!=d.insts.length){inst.innerHTML='';d.insts.forEach(n=>make('option',inst,n))}if(document.activeElement!=inst)inst.value=d.inst;
+p.className=d.playing?'on':'';p.textContent=d.playing?'Stop':'Play';set(vol,d.master);set(filt,d.filt);
   const names=JSON.stringify(d.tracks.map(t=>t.name));if(names!=last){last=names;build(d.tracks)}
   d.tracks.forEach((t,i)=>{const s=strips[i];set(s.f,t.vol);s.pc.textContent=Math.round(s.f.value*100)+'%';s.m.classList.toggle('on',!!t.mute);s.o.classList.toggle('on',!!t.solo)})});
 });
 peer.on('error',()=>msg.textContent='Could not connect. Scan again.');
 p.onclick=()=>send({a:'play'});for(const e of [vol,filt])e.oninput=()=>{touch(e);send({a:e.id,v:e.value})};
+// keyboard
+let oct=4;
+function keys_(){keys.innerHTML='';for(let i=0;i<17;i++){const k=make('div',keys),n=12*(oct+1)+i;k.className='k'+([1,3,6,8,10].includes(i%12)?' b':'');
+ const up=()=>{if(k.classList.contains('down')){k.classList.remove('down');send({a:'off',n})}};
+ k.onpointerdown=e=>{e.preventDefault();k.classList.add('down');send({a:'on',n})};k.onpointerup=k.onpointercancel=k.onlostpointercapture=up}}
+const allUp=()=>keys.querySelectorAll('.down').forEach(k=>k.onpointerup());
+toKeys.onclick=()=>{kb.hidden=false;keys_()};back.onclick=()=>{allUp();kb.hidden=true};
+od.onclick=()=>{allUp();oct=Math.max(1,oct-1);keys_()};ou.onclick=()=>{allUp();oct=Math.min(6,oct+1);keys_()};
+inst.onchange=()=>{send({a:'inst',v:inst.value});inst.blur()};
+sus.onclick=()=>send({a:'sus'});rec.onclick=()=>send({a:'rec'});kplay.onclick=()=>send({a:'play'});
+// record and trim a sound on the phone
+let ac,mr,buf,from,to,which,src;
+mic.onclick=async()=>{
+ if(mr)return mr.stop();
+ ac??=new AudioContext();ac.resume();
+ try{const s=await navigator.mediaDevices.getUserMedia({audio:{echoCancellation:false,noiseSuppression:false}}),chunks=[];
+  mr=new MediaRecorder(s);mr.ondataavailable=e=>chunks.push(e.data);const limit=setTimeout(()=>mr?.stop(),10000);
+  mr.onstop=async()=>{clearTimeout(limit);s.getTracks().forEach(t=>t.stop());mr=null;mic.textContent='Make instrument';mic.classList.remove('lit');
+   try{buf=await ac.decodeAudioData(await new Blob(chunks).arrayBuffer())}catch(e){return alert('Could not read that recording. Try again.')}
+   const x=buf.getChannelData(0);from=0;to=x.length;while(from<to-1&&Math.abs(x[from])<.03)from++;while(to>from+1&&Math.abs(x[to-1])<.03)to--;
+   trim.hidden=false;draw()};
+  mr.start();mic.textContent='Stop recording';mic.classList.add('lit');
+ }catch(e){mr=null;alert('Allow the microphone for this page, then try again.')}
+};
+function draw(){const g=cv.getContext('2d'),x=buf.getChannelData(0),n=x.length;g.clearRect(0,0,1000,200);
+ for(let p=0;p<1000;p++){let m=0;for(let i=p*n/1000|0;i<(p+1)*n/1000;i+=8)m=Math.max(m,Math.abs(x[i]));const at=p*n/1000;g.fillStyle=at>=from&&at<=to?'#00b5a0':'#c3c8dc';g.fillRect(p,100-m*95,1,Math.max(1,m*190))}
+ g.fillStyle='#ff5c70';g.fillRect(from/n*988,0,12,200);g.fillStyle='#4353ff';g.fillRect(to/n*988,0,12,200)}
+const drag=e=>{const r=cv.getBoundingClientRect(),v=Math.max(0,Math.min(1,(e.clientX-r.left)/r.width))*buf.length|0,min=buf.sampleRate/20;
+ if(which=='from')from=Math.max(0,Math.min(v,to-min));else to=Math.min(buf.length,Math.max(v,from+min));draw()};
+cv.onpointerdown=e=>{const r=cv.getBoundingClientRect(),v=(e.clientX-r.left)/r.width*buf.length;which=Math.abs(v-from)<Math.abs(v-to)?'from':'to';cv.setPointerCapture(e.pointerId);cv.onpointermove=drag;drag(e)};
+cv.onpointerup=cv.onpointercancel=()=>cv.onpointermove=null;
+hear.onclick=()=>{try{src?.stop()}catch(e){}src=ac.createBufferSource();src.buffer=buf;src.connect(ac.destination);src.start(0,from/buf.sampleRate,(to-from)/buf.sampleRate)};
+cancel.onclick=()=>trim.hidden=true;
+use.onclick=()=>{if(!conn?.open)return alert('Not connected to the studio.');
+ const x=buf.getChannelData(0),rate=22050,step=buf.sampleRate/rate,n=Math.floor((to-from)/step),v=new DataView(new ArrayBuffer(44+n*2));
+ const str=(o,s)=>[...s].forEach((c,i)=>v.setUint8(o+i,c.charCodeAt(0)));
+ str(0,'RIFF');v.setUint32(4,36+n*2,true);str(8,'WAVEfmt ');v.setUint32(16,16,true);v.setUint16(20,1,true);v.setUint16(22,1,true);v.setUint32(24,rate,true);v.setUint32(28,rate*2,true);v.setUint16(32,2,true);v.setUint16(34,16,true);str(36,'data');v.setUint32(40,n*2,true);
+ for(let i=0;i<n;i++)v.setInt16(44+i*2,Math.max(-1,Math.min(1,x[Math.floor(from+i*step)]))*32767,true);
+ send({a:'sample',wav:v.buffer});trim.hidden=true};
 full.hidden=!document.documentElement.requestFullscreen;
 full.onclick=async()=>{try{await document.documentElement.requestFullscreen();await screen.orientation.lock('landscape')}catch(e){}};
 </script></body></html>
