@@ -59,7 +59,7 @@ body{padding-bottom:80px}header select{margin-left:auto;font-weight:700}
 <label>Swing <input type="range" id="swing" max="0.4" step="0.02" value="0.12"></label>
 <label>Loop <input type="number" id="bars" value="2" min="1"> bars</label>
 <label><input type="checkbox" id="quant" checked> Snap to grid</label>
-<button id="loadsong">Load song</button><button id="reset">Reset deck</button><button id="live">Live play</button><span id="keyinfo"></span><span id="pos"></span></div>
+<button id="loadsong">Load song</button><button id="reset">Reset deck</button><button id="live">Live play</button><button id="metro">Metronome: off</button><span id="keyinfo"></span><span id="pos"></span></div>
 <div class="row">Preset beats <span id="presets"></span></div>
 <div class="row"><label>Volume <input type="range" id="vol" max="1" step="0.01" value="0.8"></label>
 <label>Filter <input type="range" id="filt" min="200" max="16000" value="16000"></label>
@@ -94,7 +94,7 @@ body{padding-bottom:80px}header select{margin-left:auto;font-weight:700}
 <script>
 const $=i=>document.getElementById(i),el=(t,p,txt)=>{const e=document.createElement(t);if(txt!=null)e.textContent=txt;p.append(e);return e};
 let ctx,master,filt,bus,rev,out,noise,playing=false,recording=false,next=0,abs=0,lastT=0,lastAbs=0,oct=4;
-let pending=null,keyShift=0,sustain=false,drumVol=1,drumMute=false,sel=null,armed=null,drumClips=[{at:0,len:128}],layers=[],files={},buffers={},sample=null,sources=[],held={};
+let metro=false,pending=null,keyShift=0,sustain=false,drumVol=1,drumMute=false,sel=null,armed=null,drumClips=[{at:0,len:128}],layers=[],files={},buffers={},sample=null,sources=[],held={};
 const NAMES=['kick','clap','hat','open hat','shaker','rim'];
 let drums=NAMES.map(()=>Array(16).fill(0));
 const S=()=>16*Math.max(1,Math.round($('song').value)),COL=['#ff5c70','#4353ff','#00b5a0','#9b5cff','#ff8a3d','#d6409f'];
@@ -172,6 +172,7 @@ function tick(){
  while(next<ctx.currentTime+.12){
   if(pending&&abs%32==0){const f=pending;pending=null;f()}
   const i=abs%S(),d=step(),t=next+(i%2?d*$('swing').value:0),on=c=>!c.mute&&i>=c.at&&i<c.at+c.len;
+  if(metro&&i%4==0)tock(next,i%16==0);
   if(!drumMute&&drumClips.some(on))drums.forEach((row,r)=>row[i%16]&&drum(r,t));
   const solo=layers.some(l=>l.solo);
   for(const l of layers){
@@ -463,6 +464,10 @@ function trimmer(){
  paintIt();
 }
 $('edit').onclick=()=>{if(!sample)return $('msg').textContent='Make an instrument first.';init();trimmer()};
+// metronome goes straight to the speakers, so it is never exported
+function tock(t,first){const o=ctx.createOscillator(),g=ctx.createGain();o.frequency.value=first?1760:1175;
+ g.gain.setValueAtTime(.35,t);g.gain.exponentialRampToValueAtTime(.001,t+.06);o.connect(g);g.connect(ctx.destination);o.start(t);o.stop(t+.07)}
+$('metro').onclick=()=>{metro=!metro;$('metro').textContent='Metronome: '+(metro?'on':'off');$('metro').classList.toggle('on',metro)};
 $('add').onclick=()=>armed=newLayer({type:'notes',name:'New layer',inst:$('inst').value,notes:[]});
 $('addfile').onclick=()=>{$('open').accept='.mp4,.m4a,.mp3,.wav';$('open').click()};
 $('loadsong').onclick=()=>{$('open').accept='.json';$('open').click()};
