@@ -50,6 +50,7 @@ section.max{position:fixed;inset:0;z-index:15;margin:0;border-radius:0;overflow:
 body{padding-bottom:80px}header select{margin-left:auto;font-weight:700}
 .cut{position:absolute;top:0;bottom:0;width:2px;background:#181b33;z-index:5;pointer-events:none}#qr{position:fixed;inset:0;z-index:30;background:#fffffff5;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:16px;padding:20px;text-align:center}
 .clip b{position:absolute;right:11px;bottom:3px;z-index:2;background:#fff;color:#181b33;border-radius:6px;padding:0 7px;cursor:col-resize;font-size:13px;touch-action:none}
+#ph::before{content:"";position:absolute;top:0;left:-8px;width:18px;height:18px;border-radius:4px 4px 9px 9px;background:var(--ink);pointer-events:auto;cursor:ew-resize;touch-action:none}.ruler .lane{cursor:ew-resize;touch-action:none}.clip i{position:absolute;left:12px;top:2px;background:#181b33;color:#fff;border-radius:5px;padding:0 5px;font:700 11px sans-serif;pointer-events:none}
 </style></head><body>
 <header><div class="eq" aria-hidden="true"><i></i><i></i><i></i><i></i></div><h1>Deep House Studio</h1><select id="style" aria-label="Music style"></select></header>
 <section>
@@ -67,7 +68,7 @@ body{padding-bottom:80px}header select{margin-left:auto;font-weight:700}
 <label>Kick pump <input type="range" id="pump" max="0.9" step="0.05" value="0.6"></label></div>
 </section>
 <section><h2>Arrangement</h2>
-<div class="row"><button id="add">Add layer</button><button id="addfile">Add audio file</button>
+<div class="row"><button id="tostart">Bar to start</button><button id="add">Add layer</button><button id="addfile">Add audio file</button>
 <label>Song <input type="number" id="song" value="8" min="1"> bars</label><button id="more">+8 bars</button>
 <label>Snap <select id="snap"><option value="16">Bar</option><option value="4" selected>Beat</option><option value="1">Step</option></select></label></div>
 <div class="row">Drag a clip to move it, or its ends to resize. Option-drag copies. Drag ⇔ on an audio clip to stretch or shrink it. Two-finger click or Control-click a clip to duplicate it. Double-click empty space to add a clip, or a clip to delete it.</div>
@@ -94,7 +95,7 @@ body{padding-bottom:80px}header select{margin-left:auto;font-weight:700}
 <script>
 const $=i=>document.getElementById(i),el=(t,p,txt)=>{const e=document.createElement(t);if(txt!=null)e.textContent=txt;p.append(e);return e};
 let ctx,master,filt,bus,rev,out,noise,playing=false,recording=false,next=0,abs=0,lastT=0,lastAbs=0,oct=4;
-let metro=false,pending=null,keyShift=0,sustain=false,drumVol=1,drumMute=false,sel=null,armed=null,drumClips=[{at:0,len:128}],layers=[],files={},buffers={},sample=null,sources=[],held={};
+let metro=false,cursor=0,fresh=false,scrub=null,pending=null,keyShift=0,sustain=false,drumVol=1,drumMute=false,sel=null,armed=null,drumClips=[{at:0,len:128}],layers=[],files={},buffers={},sample=null,sources=[],held={};
 const NAMES=['kick','clap','hat','open hat','shaker','rim'];
 let drums=NAMES.map(()=>Array(16).fill(0));
 const S=()=>16*Math.max(1,Math.round($('song').value)),COL=['#ff5c70','#4353ff','#00b5a0','#9b5cff','#ff8a3d','#d6409f'];
@@ -160,9 +161,9 @@ function stretch(b,f){
 const flips=new WeakMap();
 function flip(b){if(!flips.has(b)){const o=ctx.createBuffer(b.numberOfChannels,b.length,b.sampleRate);for(let c=0;c<b.numberOfChannels;c++)o.getChannelData(c).set(b.getChannelData(c).slice().reverse());flips.set(b,o)}return flips.get(b)}
 const src=l=>l.rev?flip(buffers[l.id]):buffers[l.id];
-function playAudio(l,t,dur,o=0){
- const pitch=l.pitch+keyShift,r=2**(pitch/12),key=l.id+pitch+'_'+l.speed+l.rev;
- const b=l.cache?.key==key?l.cache.b:(l.cache={key,b:stretch(src(l),r/l.speed)}).b;
+function playAudio(l,t,dur,o=0,cp=0){
+ const pitch=l.pitch+keyShift+cp,r=2**(pitch/12),key=l.id+pitch+'_'+l.speed+l.rev;
+ const b=(l.cache??={})[key]??=stretch(src(l),r/l.speed);
  const s=ctx.createBufferSource(),g=ctx.createGain(),k=r/l.speed;
  s.buffer=b;s.playbackRate.value=r;g.gain.value=l.vol;l.gain=g;s.connect(g);g.connect(fxIn(l));
  s.loop=true;s.loopStart=l.from*k;s.loopEnd=Math.min(l.to*k,b.duration);
@@ -173,24 +174,25 @@ function tick(){
   if(pending&&abs%32==0){const f=pending;pending=null;f()}
   const i=abs%S(),d=step(),t=next+(i%2?d*$('swing').value:0),on=c=>!c.mute&&i>=c.at&&i<c.at+c.len;
   if(metro&&i%4==0)tock(next,i%16==0);
-  if(!drumMute&&drumClips.some(on))drums.forEach((row,r)=>row[i%16]&&drum(r,t));
+  const dc=!drumMute&&drumClips.find(on);
+  if(dc)gridFor(dc).forEach((row,r)=>row[i%16]&&drum(r,t));
   const solo=layers.some(l=>l.solo);
   for(const l of layers){
    const c=l.clips.find(on);
    if(!c||l.mute||(solo&&!l.solo))continue;
    const rel=i-c.at+(c.off||0);
-   if(l.type=='audio'){const P=l.sync?l.len:c.len+(c.off||0),o=rel%P;if(i==c.at||!o)playAudio(l,next,Math.min(P-o,c.at+c.len-i)*d,o*d);continue}
-   const a=rel%(l.len/l.speed);
-   for(const e of l.notes){const x=e.s/l.speed-a;if(e.s<l.len&&x>=0&&x<1)note(l.inst,e.n+l.pitch+keyShift,t+x*d,e.d*d/l.speed,l.vol,fxIn(l))}
+   if(l.type=='audio'){const P=l.sync?l.len:c.len+(c.off||0),o=rel%P;if(fresh||i==c.at||!o)playAudio(l,next,Math.min(P-o,c.at+c.len-i)*d,o*d,c.pitch||0);continue}
+   const q=pattern(l,c),a=rel%(q.len/l.speed);
+   for(const e of q.notes){const x=e.s/l.speed-a;if(e.s<q.len&&x>=0&&x<1)note(l.inst,e.n+l.pitch+keyShift+(c.pitch||0),t+x*d,e.d*d/l.speed,l.vol,fxIn(l))}
   }
-  lastT=next;lastAbs=abs;
+  fresh=false;lastT=next;lastAbs=abs;
   setTimeout(()=>{if(!playing)return;document.querySelectorAll('.d button').forEach(b=>b.classList.toggle('now',+b.dataset.i==i%16));$('pos').textContent='Bar '+(Math.floor(i/16)+1)},(t-ctx.currentTime)*1000);
   next+=d;abs++;
  }
 }
 let timer;
-function start(){init();stop();playing=true;abs=0;next=lastT=ctx.currentTime+.05;lastAbs=0;tick();timer=setInterval(tick,25);$('play').textContent='Stop'}
-function stop(){flush();playing=false;clearInterval(timer);sources.forEach(s=>{try{s.stop()}catch(e){}});sources=[];$('play').textContent='Play'}
+function start(){init();stop();playing=true;abs=lastAbs=cursor%S();fresh=true;next=lastT=ctx.currentTime+.05;tick();timer=setInterval(tick,25);$('play').textContent='Stop'}
+function stop(){if(playing&&ctx)cursor=Math.floor(Math.max(0,pos())%S());flush();playing=false;clearInterval(timer);sources.forEach(s=>{try{s.stop()}catch(e){}});sources=[];$('play').textContent='Play'}
 const pos=()=>lastAbs+(ctx.currentTime-lastT)/step();
 $('play').onclick=()=>playing?stop():start();
 
@@ -240,19 +242,25 @@ function drawDrums(){
 function draw(){timeline();inspect()}
 function paint(cv,l,c,W){
  cv.width=W=Math.max(1,Math.min(16000,Math.round(W)));cv.height=40;const g=cv.getContext('2d');g.fillStyle='#fff';
- if(l.type=='drums'){for(let i=0;i<c.len;i++)drums.forEach((row,r)=>row[(c.at+i)%16]&&g.fillRect(i*W/c.len,4+r*6,Math.max(2,W/c.len-1),4))}
+ if(l.type=='drums'){for(let i=0;i<c.len;i++)gridFor(c).forEach((row,r)=>row[(c.at+i)%16]&&g.fillRect(i*W/c.len,4+r*6,Math.max(2,W/c.len-1),4))}
  else if(l.type=='audio'){const b=src(l),x=b.getChannelData(0),span=c.len/W*step()*l.speed*b.sampleRate;
   for(let p=0;p<W;p++){let s=p*c.len/W+(c.off||0);if(l.sync)s%=l.len;const at=(l.from+(s*step()*l.speed)%Math.max(.01,l.to-l.from))*b.sampleRate;let m=0;
    for(let j=0;j<span;j+=Math.max(1,span/40))m=Math.max(m,Math.abs(x[Math.floor(at+j)]||0));g.fillRect(p,20-m*19,1,Math.max(1,m*38))}}
- else{const P=l.len/l.speed,ns=l.notes.map(e=>e.n),lo=Math.min(...ns),r=Math.max(...ns)-lo||1;
-  for(let k=0;k<c.len+(c.off||0);k+=P)for(const e of l.notes){const s=k+e.s/l.speed-(c.off||0);if(e.s<l.len&&s>=0&&s<c.len)g.fillRect(s*W/c.len,34-(e.n-lo)/r*30,Math.max(2,e.d/l.speed*W/c.len-1),4)}}
+ else{const q=pattern(l,c),per=q.len/l.speed,ns=q.notes.map(e=>e.n),lo=Math.min(...ns),r=Math.max(...ns)-lo||1;
+  for(let k=0;k<c.len+(c.off||0);k+=per)for(const e of q.notes){const s=k+e.s/l.speed-(c.off||0);if(e.s<q.len&&s>=0&&s<c.len)g.fillRect(s*W/c.len,34-(e.n-lo)/r*30,Math.max(2,e.d/l.speed*W/c.len-1),4)}}
 }
 function menu(e,l,c,lane){
  e.preventDefault();$('menu')?.remove();
  const dr=l.type=='drums',a=dr?drumClips:l.clips,m=el('div',document.body);m.id='menu';
- m.style.cssText=`position:fixed;z-index:20;left:${Math.min(e.clientX,innerWidth-200)}px;top:${Math.max(0,Math.min(e.clientY,innerHeight-580))}px;background:#fff;border:1px solid #d5d9e8;border-radius:10px;padding:5px;display:grid;gap:4px;max-height:90vh;overflow:auto;box-shadow:0 8px 24px #0003`;
+ m.style.cssText=`position:fixed;z-index:20;left:${Math.min(e.clientX,innerWidth-200)}px;top:${Math.max(0,Math.min(e.clientY,innerHeight-720))}px;background:#fff;border:1px solid #d5d9e8;border-radius:10px;padding:5px;display:grid;gap:4px;max-height:90vh;overflow:auto;box-shadow:0 8px 24px #0003`;
  const it=(t,fn)=>el('button',m,t).onclick=()=>{m.remove();fn();draw()};
- if(c){it('Split (click where)',()=>setTimeout(()=>split(c,a)));
+ it('Split at the bar',()=>splitAtBar(a,c));
+ if(l.type!='audio'){
+  if(c)presetPick(m,'Change this piece to preset…',v=>{c.beat=v=='-'?undefined:v;c.off=0},dr?'Main drum beat':'Original pattern');
+  presetPick(m,'Add 4-bar preset at the bar…',v=>carve(a,Math.round(barAt()/16)*16,64,v));
+ }
+ if(c){it('This piece: key up',()=>c.pitch=(c.pitch||0)+1);it('This piece: key down',()=>c.pitch=(c.pitch||0)-1);
+  it('Split (click where)',()=>setTimeout(()=>split(c,a)));
   it('Duplicate',()=>{let at=c.at+c.len,o;while(o=a.find(k=>at<k.at+k.len&&at+c.len>k.at))at=o.at+o.len;a.push({...c,at});grow(at+c.len)});
   it(c.mute?'Unmute clip':'Mute clip',()=>c.mute=!c.mute);
   it('Extend to song end',()=>c.len=S()-c.at);
@@ -260,7 +268,7 @@ function menu(e,l,c,lane){
  else it('Add clip at end',()=>{const at=Math.max(0,...a.map(k=>k.at+k.len));a.push({at,len:l.len||16});grow(at+(l.len||16))});
  if(!dr)it('Play and record this instrument',()=>playLive(l));
  fxControls(m,dr?drumFx:l,dr?1:0);
- if(!dr){it(`Key up a semitone (now ${l.pitch>0?'+':''}${l.pitch})`,()=>l.pitch=Math.min(24,l.pitch+1));it('Key down a semitone',()=>l.pitch=Math.max(-24,l.pitch-1))}
+ if(!dr){it(`Whole track: key up (now ${l.pitch>0?'+':''}${l.pitch})`,()=>l.pitch=Math.min(24,l.pitch+1));it('Whole track: key down',()=>l.pitch=Math.max(-24,l.pitch-1))}
  if(dr)return it(drumMute?'Unmute drums':'Mute drums',()=>drumMute=!drumMute);
  it(l.mute?'Unmute layer':'Mute layer',()=>toggle(l,'mute'));it(l.solo?'Unsolo':'Solo',()=>toggle(l,'solo'));
  it('Copy as new layer',()=>layers.push(sel={...l,name:l.name+' copy',cache:null,node:null,notes:l.notes?.map(n=>({...n})),clips:l.clips.map(k=>({...k}))}));
@@ -315,7 +323,7 @@ function timeline(){
   const th=el('button',tr,l.name);th.className='th';th.oncontextmenu=e=>menu(e,l);th.onclick=e=>{sel=l.type=='drums'?null:l;inspect();menu(e,l)};
   const lane=el('div',tr);lane.className='lane';lane.style.backgroundSize=1600/n+'% 100%';
   lane.ondblclick=e=>{if(e.target!=lane)return;const g=+$('snap').value,at=Math.floor(e.offsetX/lane.offsetWidth*n/g)*g;l.clips.push({at,len:l.len||16});grow(at+(l.len||16));draw()};
-  for(const c of l.clips){if(c.at>=n)continue;const d=el('div',lane);d.className='clip';if(c.mute)d.style.opacity=.35;d.style.left=c.at/n*100+'%';d.style.width=Math.min(c.len,n-c.at)/n*100+'%';
+  for(const c of l.clips){if(c.at>=n)continue;const d=el('div',lane);d.className='clip';if(c.mute)d.style.opacity=.35;if(c.pitch||c.beat)el('i',d,[c.beat,c.pitch?(c.pitch>0?'+':'')+c.pitch:''].filter(Boolean).join(' '));d.style.left=c.at/n*100+'%';d.style.width=Math.min(c.len,n-c.at)/n*100+'%';
    paint(el('canvas',d),l,c,lane.offsetWidth*c.len/n);drag(d,lane,l,c);if(l.type=='audio')stretcher(d,lane,l,c)}
  });
  el('div',w).id='ph';tl.scrollLeft=sx;
@@ -468,12 +476,48 @@ $('edit').onclick=()=>{if(!sample)return $('msg').textContent='Make an instrumen
 function tock(t,first){const o=ctx.createOscillator(),g=ctx.createGain();o.frequency.value=first?1760:1175;
  g.gain.setValueAtTime(.35,t);g.gain.exponentialRampToValueAtTime(.001,t+.06);o.connect(g);g.connect(ctx.destination);o.start(t);o.stop(t+.07)}
 $('metro').onclick=()=>{metro=!metro;$('metro').textContent='Metronome: '+(metro?'on':'off');$('metro').classList.toggle('on',metro)};
+// the position bar
+const barAt=()=>scrub??(playing?Math.max(0,pos())%S():cursor);
+function seek(at){cursor=Math.max(0,Math.min(S()-1,at));if(!playing)return;
+ flush();sources.forEach(s=>{try{s.stop()}catch(e){}});sources=[];abs=lastAbs=cursor;fresh=true;next=lastT=ctx.currentTime+.03}
+$('tl').addEventListener('pointerdown',e=>{
+ if(e.button||!(e.target.id=='ph'||e.target.closest('.ruler')))return;e.preventDefault();
+ const move=ev=>{const r=document.querySelector('#tl .ruler .lane').getBoundingClientRect(),g=+$('snap').value;
+  scrub=Math.max(0,Math.min(S()-1,Math.round((ev.clientX-r.left)/r.width*S()/g)*g))};
+ const up=()=>{removeEventListener('pointermove',move);removeEventListener('pointerup',up);seek(scrub);scrub=null};
+ move(e);addEventListener('pointermove',move);addEventListener('pointerup',up);
+});
+$('tostart').onclick=()=>seek(0);
+function splitAtBar(a,only){
+ const at=Math.round(barAt()),c=(only?[only]:a).find(c=>at>c.at&&at<c.at+c.len);
+ if(!c)return alert('Drag the bar to a spot inside a clip first.');
+ a.push({...c,at,len:c.at+c.len-at,off:(c.off||0)+at-c.at});c.len=at-c.at;
+}
+// preset patterns used by single clips
+const beatCache={};
+function beat(name){return beatCache[name]??=(()=>{const [,rows,ch,bass,inst]=P[name];return{
+ drums:NAMES.map((n,r)=>Array.from({length:16},(v,i)=>+(rows[r]?.[i]=='x'))),
+ bass:bass.map(([s,n])=>({s,n,d:2})),chords:ch.flatMap(([s,...ns])=>ns.map(n=>({s,n,d:inst=='Warm pad'?14:3})))}})()}
+const pattern=(l,c)=>c.beat&&P[c.beat]?{notes:beat(c.beat)[/bass/i.test(l.name)?'bass':'chords'],len:32}:l;
+const gridFor=c=>c.beat&&P[c.beat]?beat(c.beat).drums:drums;
+function carve(a,at,len,name){
+ const end=at+len;
+ for(const c of [...a]){const ce=c.at+c.len;if(ce<=at||c.at>=end)continue;a.splice(a.indexOf(c),1);
+  if(c.at<at)a.push({...c,len:at-c.at});if(ce>end)a.push({...c,at:end,len:ce-end,off:(c.off||0)+end-c.at})}
+ a.push({at,len,beat:name});grow(end);
+}
+function presetPick(box,title,fn,original){
+ const s=el('select',box);el('option',s,title).value='';
+ if(original)el('option',s,original).value='-';
+ Object.keys(ST).forEach(sty=>{const g=el('optgroup',s);g.label=sty;Object.keys(P).filter(n=>(P[n][6]||'Deep house')==sty).forEach(n=>el('option',g,n).value=n)});
+ s.onchange=()=>{fn(s.value);$('menu')?.remove();draw()};
+}
 $('add').onclick=()=>armed=newLayer({type:'notes',name:'New layer',inst:$('inst').value,notes:[]});
 $('addfile').onclick=()=>{$('open').accept='.mp4,.m4a,.mp3,.wav';$('open').click()};
 $('loadsong').onclick=()=>{$('open').accept='.json';$('open').click()};
 $('reset').onclick=()=>{if(confirm('Reset the deck? Anything you have not saved will be lost.'))location.reload()};
 $('song').onchange=$('bpm').onchange=()=>draw();
-(function head(){const p=$('ph');if(p)p.style.left=playing?`calc(130px + (100% - 130px) * ${Math.max(0,pos())%S()/S()})`:'130px';const t=$('tl');if(playing&&p){const x=p.offsetLeft;if(x>t.scrollLeft+t.clientWidth-20||x<t.scrollLeft)t.scrollLeft=x-150}requestAnimationFrame(head)})();
+(function head(){const p=$('ph');if(p)p.style.left=`calc(130px + (100% - 130px) * ${barAt()/S()})`;const t=$('tl');if(playing&&p){const x=p.offsetLeft;if(x>t.scrollLeft+t.clientWidth-20||x<t.scrollLeft)t.scrollLeft=x-150}requestAnimationFrame(head)})();
 const prog=(cs,hits)=>cs.flatMap((c,i)=>hits.map(x=>[i*8+x,...c]));
 const four='x...x...x...x...',clap='....x.......x...',off='..x...x...x...x.';
 // chords and bass are [step, midi notes..] over 2 bars
@@ -591,7 +635,7 @@ const saveFile=(blob,name)=>{const a=document.createElement('a');a.href=URL.crea
 $('export').onclick=()=>{
  init();const type=['audio/mp4;codecs=mp4a.40.2','audio/mp4'].find(t=>MediaRecorder.isTypeSupported(t));
  if(!type){alert('This browser cannot make MP4. Update Chrome, or use Safari.');return}
- stop();const r=new MediaRecorder(out.stream,{mimeType:type,audioBitsPerSecond:256000}),c=[];
+ stop();cursor=0;const r=new MediaRecorder(out.stream,{mimeType:type,audioBitsPerSecond:256000}),c=[];
  const secs=$('loops').value*S()*step();
  r.ondataavailable=e=>c.push(e.data);r.onstop=()=>{saveFile(new Blob(c,{type:'audio/mp4'}),'deep-house.mp4');$('export').textContent='Export MP4'};
  $('export').textContent='Recording '+Math.ceil(secs)+' s';r.start();start();setTimeout(()=>{stop();setTimeout(()=>r.stop(),800)},secs*1000);
@@ -607,7 +651,7 @@ $('open').onchange=async e=>{
    const p=JSON.parse(await f.text());for(const id in p.files)await load(id,p.files[id]);
    ['bpm','bars','swing'].forEach(k=>$(k).value=p[k]);({drums,layers,sample}=p);$('song').value=p.song||8;drumClips=p.drumClips||[{at:0,len:S()}];layers.forEach(l=>{l.len??=16*p.bars;l.clips??=[{at:0,len:S()}]});
    if(sample)applySample();for(const k in p.ui||{})$(k).value=p.ui[k];mix();if(p.ui)[...$('presets').children].forEach(b=>b.hidden=b.dataset.s!=p.ui.style);
-   Object.assign(drumFx,p.drumFx||{fx:'None'});setShift(p.keyShift||0);pending=null;armed=sel=null;voices=p.voices||{};drumVol=p.drumVol??1;Object.keys(voices).forEach(addVoice);
+   Object.assign(drumFx,p.drumFx||{fx:'None'});setShift(p.keyShift||0);cursor=0;pending=null;armed=sel=null;voices=p.voices||{};drumVol=p.drumVol??1;Object.keys(voices).forEach(addVoice);
    drawDrums();draw();
   }else{const id='file'+Date.now();await load(id,await dataURL(f));const len=Math.ceil(buffers[id].duration/step()/16)*16;grow(len);newLayer({type:'audio',id,name:f.name,from:0,to:buffers[id].duration,sync:false,len,clips:[{at:0,len}]})}
  }catch(err){$('msg').textContent='Could not open that file.';alert('Could not open that file.')}
