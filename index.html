@@ -49,6 +49,7 @@ section.max{position:fixed;inset:0;z-index:15;margin:0;border-radius:0;overflow:
 #dock button{background:var(--ink);color:#fff;white-space:nowrap}
 body{padding-bottom:80px}header select{margin-left:auto;font-weight:700}
 .cut{position:absolute;top:0;bottom:0;width:2px;background:#181b33;z-index:5;pointer-events:none}#qr{position:fixed;inset:0;z-index:30;background:#fffffff5;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:16px;padding:20px;text-align:center}
+.clip b{position:absolute;right:11px;bottom:3px;z-index:2;background:#fff;color:#181b33;border-radius:6px;padding:0 7px;cursor:col-resize;font-size:13px;touch-action:none}
 </style></head><body>
 <header><div class="eq" aria-hidden="true"><i></i><i></i><i></i><i></i></div><h1>Deep House Studio</h1><select id="style" aria-label="Music style"></select></header>
 <section>
@@ -69,7 +70,7 @@ body{padding-bottom:80px}header select{margin-left:auto;font-weight:700}
 <div class="row"><button id="add">Add layer</button><button id="addfile">Add audio file</button>
 <label>Song <input type="number" id="song" value="8" min="1"> bars</label><button id="more">+8 bars</button>
 <label>Snap <select id="snap"><option value="16">Bar</option><option value="4" selected>Beat</option><option value="1">Step</option></select></label></div>
-<div class="row">Drag a clip to move it, or its ends to resize. Option-drag copies. Two-finger click or Control-click a clip to duplicate it. Double-click empty space to add a clip, or a clip to delete it.</div>
+<div class="row">Drag a clip to move it, or its ends to resize. Option-drag copies. Drag ⇔ on an audio clip to stretch or shrink it. Two-finger click or Control-click a clip to duplicate it. Double-click empty space to add a clip, or a clip to delete it.</div>
 <div id="tl" style="overflow-x:auto"></div><div id="layers"></div>
 </section>
 <section><h2>Drums</h2><div id="drums"></div>
@@ -149,9 +150,11 @@ function note(name,n,t,dur,vol=1,dest=bus){
 // time-stretch so speed and pitch can change independently
 function stretch(b,f){
  if(Math.abs(f-1)<.01)return b;
- const N=4096,H=N/2,o=ctx.createBuffer(b.numberOfChannels,Math.ceil(b.length*f)+N,b.sampleRate);
- for(let c=0;c<b.numberOfChannels;c++){const x=b.getChannelData(c),y=o.getChannelData(c);
-  for(let p=0;p+N<y.length;p+=H){const q=Math.floor(p/f);for(let i=0;i<N;i++)y[p+i]+=(x[q+i]||0)*(.5-.5*Math.cos(2*Math.PI*i/N))}}
+ const N=4096,H=N/2,o=ctx.createBuffer(b.numberOfChannels,Math.ceil(b.length*f)+N,b.sampleRate),x0=b.getChannelData(0);let prev=0;
+ for(let p=0;p+N<o.length;p+=H){let q=Math.floor(p/f);
+  if(p){let best=-Infinity,at=q;for(let s=-512;s<=512;s+=8){let m=0;for(let i=0;i<H;i+=8)m+=x0[q+s+i]*x0[prev+H+i]||0;if(m>best){best=m;at=q+s}}q=at}
+  prev=q;
+  for(let c=0;c<b.numberOfChannels;c++){const x=b.getChannelData(c),y=o.getChannelData(c);for(let i=0;i<N;i++)y[p+i]+=(x[q+i]||0)*(!p&&i<H?1:.5-.5*Math.cos(2*Math.PI*i/N))}}
  return o;
 }
 const flips=new WeakMap();
@@ -273,6 +276,20 @@ function split(c,a){
  addEventListener('pointerdown',e=>{e.stopPropagation();e.preventDefault();mv(e);removeEventListener('pointermove',mv);
   if(c.len>1){a.push({...c,at,len:c.at+c.len-at,off:(c.off||0)+at-c.at});c.len=at-c.at}draw()},{once:true,capture:true});
 }
+// drag the handle: one pass of the audio fills the new length, key unchanged
+function stretcher(d,lane,l,c){
+ const s=el('b',d,'⇔');s.title='Drag to stretch or shrink';s.ondblclick=e=>e.stopPropagation();
+ s.onpointerdown=e=>{e.stopPropagation();if(e.button||e.ctrlKey)return;e.preventDefault();s.setPointerCapture(e.pointerId);
+  const n=S(),px=lane.offsetWidth/n,g=+$('snap').value,o=c.len,full=(l.to-l.from)/step(),span=Math.abs(o-full/l.speed)<16?full:o*l.speed;let len=o,moved=false;
+  s.onpointermove=ev=>{const q=Math.round((ev.clientX-e.clientX)/px/g)*g;if(!q&&!moved)return;moved=true;
+   len=Math.round(Math.max(g,span/4,Math.min(span*4,o+q)));d.style.width=len/n*100+'%'};
+  s.onpointerup=()=>{s.onpointermove=null;if(!moved)return;
+   const speed=span/len,r=l.speed/speed;
+   for(const k of l.clips){k.len=Math.max(1,Math.round(k.len*r));k.off=Math.round((k.off||0)*r)}
+   c.len=len;l.len=l.sync?len:Math.max(1,Math.round(l.len*r));l.speed=speed;l.cache=null;
+   l.node?.stop();grow(c.at+len);draw()};
+ };
+}
 function drag(d,lane,l,c){
  d.oncontextmenu=e=>menu(e,l,c,lane);
  d.onpointerdown=e=>{if(e.button||e.ctrlKey)return;e.preventDefault();d.setPointerCapture(e.pointerId);
@@ -298,7 +315,7 @@ function timeline(){
   const lane=el('div',tr);lane.className='lane';lane.style.backgroundSize=1600/n+'% 100%';
   lane.ondblclick=e=>{if(e.target!=lane)return;const g=+$('snap').value,at=Math.floor(e.offsetX/lane.offsetWidth*n/g)*g;l.clips.push({at,len:l.len||16});grow(at+(l.len||16));draw()};
   for(const c of l.clips){if(c.at>=n)continue;const d=el('div',lane);d.className='clip';if(c.mute)d.style.opacity=.35;d.style.left=c.at/n*100+'%';d.style.width=Math.min(c.len,n-c.at)/n*100+'%';
-   paint(el('canvas',d),l,c,lane.offsetWidth*c.len/n);drag(d,lane,l,c)}
+   paint(el('canvas',d),l,c,lane.offsetWidth*c.len/n);drag(d,lane,l,c);if(l.type=='audio')stretcher(d,lane,l,c)}
  });
  el('div',w).id='ph';tl.scrollLeft=sx;
 }
@@ -311,7 +328,8 @@ function inspect(){
  const ctl=(t,key,type,min,max,st)=>{const w=el('label',d,t+' '),i=el('input',w);Object.assign(i,{type,min,max,step:st});i.value=l[key];i.onchange=()=>{l[key]=+i.value;draw()}};
  const pick=(key,opts)=>{const s=el('select',d);opts.forEach(([v,t])=>el('option',s,t).value=v);s.value=l[key];s.onchange=()=>{l[key]=key=='speed'?+s.value:s.value;draw()}};
  btn('Mute',()=>l.mute=!l.mute,l.mute);btn('Solo',()=>l.solo=!l.solo,l.solo);
- ctl('Volume','vol','range',0,1.5,.05);pick('speed',[[.5,'Half speed'],[1,'Normal speed'],[2,'Double speed']]);
+ ctl('Volume','vol','range',0,1.5,.05);if(l.type=='notes')pick('speed',[[.5,'Half speed'],[1,'Normal speed'],[2,'Double speed']]);
+ else{const w=el('label',d,'Speed % '),i=el('input',w);Object.assign(i,{type:'number',min:25,max:400,value:Math.round(l.speed*100)});i.onchange=()=>{l.speed=Math.max(25,Math.min(400,+i.value||100))/100;draw()}}
  ctl('Key / pitch (semitones, speed unchanged)','pitch','number',-24,24,1);
  const lw=el('label',d,'Loop length (bars) '),li=el('input',lw);Object.assign(li,{type:'number',min:1,value:l.len/16});li.onchange=()=>{l.len=16*Math.max(1,Math.round(li.value));draw()};
  if(l.type=='notes'){pick('inst',Object.keys(INST).map(n=>[n,n]));btn('Record into this layer',()=>armed=armed==l?null:l,armed==l)}
