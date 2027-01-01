@@ -349,7 +349,7 @@ $('live').onclick=()=>{
  if(!window.Peer)return msg.textContent='Could not load the connection library. Check your internet.';
  if(peer)return;
  peer=new Peer();
- peer.on('open',id=>{remote=new URL('remote.html#'+id,location.href).href;show()});
+ peer.on('open',id=>{remote=new URL('remote.html?v=2#'+id,location.href).href;show()});
  peer.on('connection',c=>{conns.push(c);c.on('data',command);c.on('close',()=>conns=conns.filter(x=>x!=c))});
  peer.on('disconnected',()=>peer.reconnect());
  peer.on('error',e=>{msg.textContent='Connection problem: '+e.type;if(!remote){peer.destroy();peer=null}});
