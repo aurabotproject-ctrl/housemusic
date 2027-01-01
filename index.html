@@ -88,6 +88,7 @@ body{padding-bottom:80px}header select{margin-left:auto;font-weight:700}
 <div class="row"><label>Times through <input type="number" id="loops" value="1" min="1"></label><button id="export">Export MP4</button>
 <button id="save">Save project</button><label>Open project or add MP4/audio as a layer <input type="file" id="open" accept=".json,.mp4,.m4a,.mp3,.wav"></label></div>
 </section>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/peerjs/1.5.4/peerjs.min.js"></script>
 <script src="https://cdnjs.cloudflare.com/ajax/libs/qrcodejs/1.0.0/qrcode.min.js"></script>
 <script>
 const $=i=>document.getElementById(i),el=(t,p,txt)=>{const e=document.createElement(t);if(txt!=null)e.textContent=txt;p.append(e);return e};
@@ -315,62 +316,41 @@ function wav(b,from,to){const sr=b.sampleRate,a=Math.floor(from*sr),n=Math.min(b
  str(0,'RIFF');v.setUint32(4,36+n*ch*2,true);str(8,'WAVEfmt ');v.setUint32(16,16,true);v.setUint16(20,1,true);v.setUint16(22,ch,true);v.setUint32(24,sr,true);v.setUint32(28,sr*ch*2,true);v.setUint16(32,ch*2,true);v.setUint16(34,16,true);str(36,'data');v.setUint32(40,n*ch*2,true);
  for(let c=0;c<ch;c++){const x=b.getChannelData(c);for(let i=0;i<n;i++)v.setInt16(44+(i*ch+c)*2,Math.max(-1,Math.min(1,x[a+i]))*32767,true)}
  return new Blob([v],{type:'audio/wav'})}
-const served=location.protocol=='http:',secs=t=>t.split(':').reduce((a,x)=>a*60+ +x,0),HELP='Start studio_server.py, then open http://localhost:8765';
+const served=location.protocol=='http:',secs=t=>t.split(':').reduce((a,x)=>a*60+ +x,0),HELP='Start studio_server.py on your Mac, then try again.',HELPER=served?'':'http://localhost:8765';
 $('yget').onclick=async()=>{
  const say=t=>$('ymsg').textContent=t,a=secs($('y0').value),b=secs($('y1').value);
- if(!served)return say(HELP);if(!(b>a&&b-a<=60))return say('Choose a span of 1 to 60 seconds, like 1:05 to 1:35.');
+ if(!(b>a&&b-a<=60))return say('Choose a span of 1 to 60 seconds, like 1:05 to 1:35.');
  init();say('Fetching audio…');$('yget').disabled=true;
- try{const r=await fetch('/yt',{method:'POST',headers:{'X-Studio':'1'},body:JSON.stringify({url:$('yurl').value.trim()})});
+ try{const r=await fetch(HELPER+'/yt',{method:'POST',headers:{'X-Studio':'1'},body:JSON.stringify({url:$('yurl').value.trim()})});
   if(!r.ok)throw Error(await r.text());
   const full=await ctx.decodeAudioData(await r.arrayBuffer());if(a>=full.duration)throw Error('Start time is past the end of the video.');
   const id='yt'+Date.now();await load(id,await dataURL(wav(full,a,b)));
   const dur=buffers[id].duration,len=Math.ceil(dur/step()/16-.01)*16;grow(len);newLayer({type:'audio',id,name:'YouTube clip',from:0,to:dur,sync:false,len,clips:[{at:0,len}]});say('Added to the arrangement.');
- }catch(e){say(e.message)}
+ }catch(e){say(e.message=='Failed to fetch'?HELP:e.message)}
  $('yget').disabled=false;
 };
-let remote='';
-if(served)setInterval(async()=>{try{
- const tracks=[{name:'Drums',mute:drumMute},...layers.map(({name,mute,solo})=>({name,mute,solo}))];
- const r=await(await fetch('/poll',{method:'POST',headers:{'X-Studio':'1'},body:JSON.stringify({playing,tracks})})).json();remote=r.url;
- for(const c of r.cmds){
-  if(c.a=='play')$('play').click();
-  else if(c.a=='vol'||c.a=='filt'){$(c.a).value=c.v;mix()}
-  else if(c.i==0){drumMute=!drumMute}
-  else if(layers[c.i-1]){toggle(layers[c.i-1],c.a=='solo'?'solo':'mute');draw()}
- }
-}catch(e){}},400);
+let remote='',peer,conns=[];
+function command(c){
+ if(c.a=='play')$('play').click();
+ else if(c.a=='vol'||c.a=='filt'){$(c.a).value=c.v;mix()}
+ else if(c.i==0)drumMute=!drumMute;
+ else if(layers[c.i-1]){toggle(layers[c.i-1],c.a=='solo'?'solo':'mute');draw()}
+}
+setInterval(()=>{const m={playing,tracks:[{name:'Drums',mute:drumMute},...layers.map(({name,mute,solo})=>({name,mute,solo}))]};conns.forEach(c=>c.open&&c.send(m))},500);
 $('live').onclick=()=>{
- init();const o=el('div',document.body);o.id='qr';el('h2',o,'Phone remote');
- if(!remote)el('p',o,HELP);else{if(window.QRCode)new QRCode(el('div',o),remote);el('p',o,'Scan with your phone on the same Wi-Fi, then press Play once on the Mac. '+remote)}
- el('button',o,'Close').onclick=()=>o.remove();
+ init();$('qr')?.remove();const o=el('div',document.body);o.id='qr';el('h2',o,'Phone remote');
+ const msg=el('p',o,'Connecting…'),box=el('div',o);el('button',o,'Close').onclick=()=>o.remove();
+ const show=()=>{box.innerHTML='';if(window.QRCode)new QRCode(box,remote);msg.textContent='Scan with your phone. '+remote};
+ if(location.protocol!='https:')return msg.textContent='Live play works from your GitHub Pages link (https).';
+ if(remote)return show();
+ if(!window.Peer)return msg.textContent='Could not load the connection library. Check your internet.';
+ if(peer)return;
+ peer=new Peer();
+ peer.on('open',id=>{remote=new URL('remote.html#'+id,location.href).href;show()});
+ peer.on('connection',c=>{conns.push(c);c.on('data',command);c.on('close',()=>conns=conns.filter(x=>x!=c))});
+ peer.on('disconnected',()=>peer.reconnect());
+ peer.on('error',e=>{msg.textContent='Connection problem: '+e.type;if(!remote){peer.destroy();peer=null}});
 };
-// sample.from and sample.to are positions in the untouched recording
-function applySample(){
- const b=buffers[sample.id],x=b.getChannelData(0).slice(sample.from,sample.to??b.length),fade=Math.min(200,x.length>>1);
- for(let i=0;i<fade;i++){x[i]*=i/fade;x[x.length-1-i]*=i/fade}
- const c=ctx.createBuffer(1,x.length,b.sampleRate);c.copyToChannel(x,0);buffers.inst=c;
- const p=pitches(c).filter(n=>n!=null).sort((m,n)=>m-n);sample.root=p[p.length>>1]??60;
-}
-function trimmer(){
- $('qr')?.remove();const b=buffers[sample.id],x=b.getChannelData(0),n=x.length,min=b.sampleRate/20;let from=sample.from,to=sample.to??n,which,pre;
- const o=el('div',document.body);o.id='qr';el('h2',o,'Trim your sound');el('p',o,'Drag the red handle to cut the front and the blue handle to cut the end.');
- const cv=el('canvas',o);cv.width=1000;cv.height=200;cv.style.cssText='width:100%;max-width:900px;touch-action:none;cursor:ew-resize';
- const g=cv.getContext('2d'),info=el('p',o);
- const paintIt=()=>{g.clearRect(0,0,1000,200);
-  for(let p=0;p<1000;p++){let m=0;for(let i=p*n/1000|0;i<(p+1)*n/1000;i+=8)m=Math.max(m,Math.abs(x[i]));const at=p*n/1000;g.fillStyle=at>=from&&at<=to?'#00b5a0':'#d5d9e8';g.fillRect(p,100-m*95,1,Math.max(1,m*190))}
-  for(const[v,c]of[[from,'#ff5c70'],[to,'#4353ff']]){g.fillStyle=c;const px=v/n*992;g.fillRect(px,0,8,200);g.fillRect(px-6,0,20,24)}
-  info.textContent=((to-from)/b.sampleRate).toFixed(2)+' seconds selected'};
- const move=e=>{const r=cv.getBoundingClientRect(),v=Math.round(Math.max(0,Math.min(1,(e.clientX-r.left)/r.width))*n);
-  if(which=='from')from=Math.max(0,Math.min(v,to-min));else to=Math.min(n,Math.max(v,from+min));paintIt()};
- cv.onpointerdown=e=>{cv.setPointerCapture(e.pointerId);const r=cv.getBoundingClientRect(),v=(e.clientX-r.left)/r.width*n;which=Math.abs(v-from)<Math.abs(v-to)?'from':'to';cv.onpointermove=move;move(e)};
- cv.onpointerup=()=>cv.onpointermove=null;
- const row=el('div',o);row.className='row';
- el('button',row,'Play selection').onclick=()=>{try{pre?.stop()}catch(e){}pre=ctx.createBufferSource();pre.buffer=b;pre.connect(master);pre.start(0,from/b.sampleRate,(to-from)/b.sampleRate)};
- el('button',row,'Use this sound').onclick=()=>{Object.assign(sample,{from:Math.round(from),to:Math.round(to)});applySample();$('inst').value='My sample';o.remove()};
- el('button',row,'Cancel').onclick=()=>o.remove();
- paintIt();
-}
-$('edit').onclick=()=>{if(!sample)return $('msg').textContent='Make an instrument first.';init();trimmer()};
 $('add').onclick=()=>armed=newLayer({type:'notes',name:'New layer',inst:$('inst').value,notes:[]});
 $('addfile').onclick=()=>$('open').click();
 $('song').onchange=$('bpm').onchange=()=>draw();

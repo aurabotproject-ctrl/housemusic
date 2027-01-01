@@ -1,0 +1,17 @@
+<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Studio remote</title>
+<style>body{font:18px system-ui;margin:14px;background:#f5f6fb;color:#181b33}button{font:inherit;color:inherit;padding:18px;border:0;border-radius:14px;background:#fff;width:100%}
+.on{background:#181b33;color:#fff}.t{display:grid;grid-template-columns:2fr 1fr;gap:8px;margin:8px 0}input{width:100%;height:40px}</style>
+<p id="msg">Connecting…</p><button id="p">Play / Stop</button><div id="l"></div>Volume<input id="vol" type="range" max="1" step="0.01" value="0.8">Filter<input id="filt" type="range" min="200" max="16000" value="16000">
+<script src="https://cdnjs.cloudflare.com/ajax/libs/peerjs/1.5.4/peerjs.min.js"></script>
+<script>
+let conn,last='';const send=c=>conn?.open&&conn.send(c),peer=new Peer();
+peer.on('open',()=>{conn=peer.connect(location.hash.slice(1));
+ conn.on('open',()=>msg.textContent='Connected');
+ conn.on('close',()=>msg.textContent='Disconnected. Reload this page.');
+ conn.on('data',s=>{p.className=s.playing?'on':'';const j=JSON.stringify(s.tracks);if(j==last)return;last=j;l.innerHTML='';
+  s.tracks.forEach((t,i)=>{const d=l.appendChild(document.createElement('div'));d.className='t';
+   for(const[a,txt,on]of[['mute',t.name+(t.mute?' (muted)':''),!t.mute],['solo','Solo',t.solo]]){const b=d.appendChild(document.createElement('button'));b.textContent=txt;b.className=on?'on':'';b.hidden=a=='solo'&&!i;b.onclick=()=>send({a,i})}})});
+});
+peer.on('error',()=>msg.textContent='Could not connect. Check the studio is open, then scan again.');
+p.onclick=()=>send({a:'play'});for(const e of [vol,filt])e.oninput=()=>send({a:e.id,v:e.value});
+</script></html>
